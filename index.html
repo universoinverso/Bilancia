@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>WeightLog</title>
+
+    <!-- PWA Meta Tags -->
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#007aff">
+    <meta name="mobile-web-app-capable" content="yes">
+
+    <!-- iOS Specific PWA Tags -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="WeightLog">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <link rel="apple-touch-startup-image" href="icons/icon-512.png">
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { 
+            --primary: #007aff; --bg: #f8f8faff; --card: #ffffff; --text: #1c1c1e;
+            --up: #ff3b30; --down: #34c759; --equal: #ffcc00; --input-bg: #f2f2f7; --delete: #ff3b30; --edit-mode: #ffcc00;
+        }
+        * { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+        body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background-color: var(--bg); margin: 0; padding: env(safe-area-inset-top) 12px env(safe-area-inset-bottom) 12px; display: flex; justify-content: center; min-height: 100vh; }
+        .app-container { width: 100%; max-width: 450px; display: flex; flex-direction: column; gap: 12px; }
+        .card { background: var(--card); border-radius: 24px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.03); }
+        
+        /* Safari Date Alignment Fix */
+        input[type="date"]::-webkit-date-and-time-value { text-align: left !important; padding-left: 0 !important; }
+        input[type="date"]::-webkit-datetime-edit { text-align: left !important; }
+        input { user-select: auto !important; -webkit-user-select: auto !important; }
+
+        #weight { background: var(--input-bg); border: none; font-size: 1.2rem; font-weight: 800; text-align: center; width: 100%; height: 50px; border-radius: 14px; margin-bottom: 10px; outline: none; box-sizing: border-box; }
+        .dt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+        input[type="date"], input[type="time"] { border: none; background: var(--input-bg); padding: 0 12px; border-radius: 14px; font-size: 0.9rem; font-weight: 700; height: 50px; text-align: center; }
+
+        .icon-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 0.65rem; color: #a1a1a6; border-radius: 14px; width: 50%; height: 65px; background: var(--input-bg); font-weight: 800; cursor: pointer; }
+        .icon-btn.active { color: var(--primary); background: #eef6ff; }
+
+        .main-btn { flex: 2; height: 55px; background: var(--primary); color: white; border: none; border-radius: 16px; font-size: 0.95rem; font-weight: 900; text-transform: uppercase; }
+        .cancel-btn { flex: 1; height: 55px; background: #8e8e93; color: white; border: none; border-radius: 16px; font-size: 0.8rem; font-weight: 900; display: none; text-transform: uppercase; }
+        .edit-active { outline: 3px solid var(--edit-mode); }
+
+        .log-row { display: flex; justify-content: space-between; padding: 18px 20px; background: white; position: relative; z-index: 2; align-items: center; transition: transform 0.25s ease; cursor: pointer; }
+        .delete-btn { position: absolute; right: 0; top: 0; bottom: 0; width: 85px; background: var(--delete); color: white; display: flex; align-items: center; justify-content: center; font-size: 0.7rem; font-weight: 900; z-index: 1; }
+
+        .data-management { display: flex; gap: 4px; margin-top: 5px; }
+        .sec-btn { flex: 1; padding: 10px 2px; background: var(--input-bg); border: none; border-radius: 10px; font-size: 0.52rem; font-weight: 800; text-transform: uppercase; color: var(--text); }
+
+        .clear-storage-btn { width: 100%; padding: 18px; background: transparent; color: var(--primary); border: 2.5px solid var(--primary); border-radius: 18px; font-size: 0.85rem; font-weight: 900; margin-top: 10px; position: relative; overflow: hidden; }
+        .clear-progress { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background: rgba(255, 59, 48, 0.2); pointer-events: none; }
+
+        .chart-section { height: 300px; padding: 10px; position: relative; background: white; border-radius: 24px; overflow: hidden; }
+        .chart-controls { position: absolute; top: 8px; right: 8px; display: flex; gap: 8px; z-index: 1000; }
+        .ctrl-btn { width: 38px; height: 38px; background: rgba(0,0,0,0.05); border-radius: 50%; border: none; font-size: 1.1rem; display: flex; align-items: center; justify-content: center; }
+        
+        body.is-fullscreen .app-container > *:not(.chart-section) { display: none; }
+        body.is-fullscreen .chart-section { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 99999; border-radius: 0; margin: 0; }
+        body.is-fullscreen .ctrl-goal { display: none; } 
+
+        .chart-viewport { width: 100%; height: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        @media screen and (orientation: portrait) {
+            body.is-fullscreen .chart-viewport { transform: rotate(90deg); transform-origin: center; width: 100vh; height: 100vw; position: absolute; top: 50%; left: 50%; translate: -50% -50%; }
+        }
+
+        /* PWA Install Banner */
+        #installBanner { display: none; position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1c1c1e; color: white; padding: 14px 20px; border-radius: 18px; font-size: 0.8rem; font-weight: 700; z-index: 99999; width: calc(100% - 40px); max-width: 410px; box-sizing: border-box; box-shadow: 0 8px 30px rgba(0,0,0,0.3); }
+        #installBanner .banner-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+        #installBanner .banner-text { flex: 1; font-size: 0.75rem; line-height: 1.4; }
+        #installBanner .banner-close { background: rgba(255,255,255,0.15); border: none; color: white; border-radius: 10px; padding: 8px 14px; font-size: 0.75rem; font-weight: 800; }
+    </style>
+</head>
+<body oncontextmenu="return false;">
+
+<!-- PWA Install Banner (Android/Desktop) -->
+<div id="installBanner">
+    <div class="banner-row">
+        <span>📲</span>
+        <span class="banner-text">Installa WeightLog sulla schermata home per usarla come app!</span>
+        <button class="banner-close" onclick="document.getElementById('installBanner').style.display='none'">✕</button>
+    </div>
+</div>
+
+<div class="app-container">
+    <div class="card" id="inputCard">
+        <input type="number" id="weight" step="0.01" inputmode="decimal" placeholder="PESO">
+        <div class="dt-grid"><input type="date" id="date"><input type="time" id="time"></div>
+        <div class="icon-toggles" style="display:flex; gap:10px; margin-bottom:15px;">
+            <div id="btn-fasting" class="icon-btn" onclick="toggleOption('fasting')"><span>🕒</span> DIGIUNO</div>
+            <div id="btn-bowel" class="icon-btn" onclick="toggleOption('bowel')"><span>🚽</span> BISOGNI</div>
+        </div>
+        <div style="display:flex; gap:10px;">
+            <button class="main-btn" id="saveBtn" onclick="saveData()">REGISTRA</button>
+            <button class="cancel-btn" id="cancelBtn" onclick="cancelEdit()">ANNULLA</button>
+        </div>
+    </div>
+
+    <div class="card" style="padding:0; overflow:hidden;" id="historyLog"></div>
+
+    <div class="data-management">
+        <button class="sec-btn" onclick="copyData()">Copia</button>
+        <button class="sec-btn" onclick="exportTXT()">Salva TXT</button>
+        <button class="sec-btn" onclick="pasteData()">Importa</button>
+        <button class="sec-btn" onclick="document.getElementById('fileInput').click()">Importa TXT</button>
+        <input type="file" id="fileInput" style="display:none" onchange="importData(event)">
+    </div>
+
+    <div id="clearContainer"></div>
+
+    <div class="card chart-section">
+        <div class="chart-controls">
+            <button class="ctrl-btn ctrl-goal" onclick="toggleGoalInput()">🎯</button>
+            <button class="ctrl-btn" onclick="toggleFS()" id="fsBtn">⛶</button>
+        </div>
+        <div id="goalInputContainer" style="display:none; position:absolute; top:50px; right:10px; background:white; padding:10px; border-radius:14px; box-shadow:0 4px 15px rgba(0,0,0,0.1); z-index:1001;">
+            <input type="number" id="goalVal" step="0.1" placeholder="GOAL" onchange="saveGoal()" style="width:60px; text-align:center;">
+        </div>
+        <div class="chart-viewport">
+            <div id="chartWidth" style="height: 100%;">
+                <canvas id="weightChart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ── PWA: Service Worker Registration ──
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('./sw.js')
+                .then(reg => console.log('SW registrato:', reg.scope))
+                .catch(err => console.log('SW errore:', err));
+        });
+    }
+
+    // ── PWA: Install Prompt (Android/Desktop) ──
+    let deferredPrompt;
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        document.getElementById('installBanner').style.display = 'block';
+    });
+
+    let options = { fasting: false, bowel: false };
+    let dataHistory = JSON.parse(localStorage.getItem('weight_v2')) || [];
+    let weightGoal = localStorage.getItem('weight_goal') || null;
+    let chart, editIndex = -1, startX = 0, progVal = 0, progInterval;
+
+    function updateDateTime() { 
+        const now = new Date(); 
+        document.getElementById('date').value = now.toISOString().split('T')[0]; 
+        document.getElementById('time').value = now.toLocaleTimeString('it-IT', {hour: '2-digit', minute:'2-digit'}); 
+    }
+    
+    function toggleOption(id) { options[id] = !options[id]; document.getElementById('btn-' + id).classList.toggle('active', options[id]); }
+    function toggleFS() { document.body.classList.toggle('is-fullscreen'); document.getElementById('fsBtn').innerText = document.body.classList.contains('is-fullscreen') ? '✕' : '⛶'; setTimeout(initChart, 200); }
+    function toggleGoalInput() { const c = document.getElementById('goalInputContainer'); c.style.display = c.style.display === 'block' ? 'none' : 'block'; }
+    function saveGoal() { weightGoal = document.getElementById('goalVal').value; localStorage.setItem('weight_goal', weightGoal); document.getElementById('goalInputContainer').style.display = 'none'; initChart(); }
+
+    function renderLog() {
+        const logDiv = document.getElementById('historyLog');
+        const sorted = [...dataHistory].sort((a, b) => new Date(b.fullDate) - new Date(a.fullDate));
+        logDiv.innerHTML = sorted.map((d) => {
+            const realIdx = dataHistory.findIndex(item => item.fullDate === d.fullDate);
+            return `<div style="position:relative; background:var(--delete); border-bottom:1px solid #eee; overflow:hidden;">
+                <div class="delete-btn" onclick="deleteEntry(${realIdx})">ELIMINA</div>
+                <div class="log-row" onclick="editEntry(${realIdx})" ontouchstart="handleTS(event)" ontouchmove="handleTM(event, this)" ontouchend="handleTE(event, this)">
+                    <span>${d.displayDate}</span><span><b>${d.weight}</b> KG</span><span>${d.fasting ? 'D' : ''}${d.bowel ? 'B' : ''}</span>
+                </div></div>`;
+        }).join('');
+        renderClearBtn();
+    }
+
+    function renderClearBtn() {
+        const container = document.getElementById('clearContainer');
+        container.innerHTML = dataHistory.length > 0 ? `<button class="clear-storage-btn" onmousedown="startClear(event)" onmouseup="stopClear()" ontouchstart="startClear(event)" ontouchend="stopClear()">TIENI PER SVUOTARE<div class="clear-progress" id="clearProg"></div></button>` : '';
+    }
+
+    function startClear(e) { e.preventDefault(); progVal = 0; progInterval = setInterval(() => { progVal += 2; if(document.getElementById('clearProg')) document.getElementById('clearProg').style.width = progVal + '%'; if(progVal >= 100) { clearInterval(progInterval); dataHistory = []; saveAndRefresh(); } }, 30); }
+    function stopClear() { clearInterval(progInterval); if(document.getElementById('clearProg')) document.getElementById('clearProg').style.width = '0%'; }
+
+    function initChart() {
+        const ctx = document.getElementById('weightChart').getContext('2d');
+        const sorted = [...dataHistory].sort((a, b) => new Date(a.fullDate) - new Date(b.fullDate));
+        if (sorted.length === 0) return;
+
+        const weights = sorted.map(d => parseFloat(d.weight));
+        const movingAvg = weights.map((_, i) => (weights.slice(Math.max(0, i-6), i+1).reduce((a,b)=>a+b,0)/weights.slice(Math.max(0, i-6), i+1).length).toFixed(2));
+        const colors = weights.map((w, i) => i === 0 ? '#007aff' : (w > weights[i-1] ? '#ff3b30' : (w < weights[i-1] ? '#34c759' : '#ffcc00')));
+        
+        const datasets = [
+            { label: 'Peso', data: weights, borderColor: '#007aff', borderWidth: 2.5, tension: 0.4, pointBackgroundColor: colors, pointBorderColor: colors, pointRadius: 4.5, hitRadius: 20, z: 3 },
+            { label: 'Media 7g', data: movingAvg, borderColor: 'rgba(142,142,147,0.4)', borderWidth: 1.5, borderDash:[4,4], pointRadius: 0, z: 2 }
+        ];
+
+        if(weightGoal) datasets.push({ label: 'Obiettivo', data: new Array(weights.length).fill(parseFloat(weightGoal)), borderColor: '#ff3b30', borderWidth: 2, borderDash: [6, 4], pointRadius: 0, fill: false, z: 1 });
+
+        document.getElementById('chartWidth').style.width = document.body.classList.contains('is-fullscreen') ? '100%' : Math.max(window.innerWidth - 50, sorted.length * 40) + 'px';
+        
+        if(chart) chart.destroy();
+        chart = new Chart(ctx, {
+            type: 'line',
+            data: { labels: sorted.map(d => d.displayDate), datasets: datasets },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { 
+                    legend: { display: false }, 
+                    tooltip: { 
+                        enabled: true,
+                        displayColors: false,
+                        padding: 10,
+                        bodySpacing: 4,
+                        caretPadding: 6,
+                        callbacks: { 
+                            title: () => null,
+                            label: (context) => {
+                                if (context.datasetIndex === 0) return `Peso: ${context.raw} kg`;
+                                if (context.datasetIndex === 1) return `Media 7g: ${context.raw} kg`;
+                                return null;
+                            }
+                        },
+                        filter: (item) => item.datasetIndex !== 2
+                    } 
+                },
+                scales: { 
+                    y: { ticks:{font:{size:10, weight:'600'}}, grid:{color:'#f0f0f0'} }, 
+                    x: { ticks:{font:{size:10}} } 
+                }
+            }
+        });
+        if(!document.body.classList.contains('is-fullscreen')) setTimeout(() => { document.querySelector('.chart-viewport').scrollLeft = 9999; }, 100);
+    }
+
+    function editEntry(index) {
+        const item = dataHistory[index];
+        document.getElementById('weight').value = item.weight;
+        document.getElementById('date').value = item.fullDate.split('T')[0];
+        document.getElementById('time').value = item.fullDate.split('T')[1];
+        options.fasting = item.fasting || false;
+        options.bowel = item.bowel || false;
+        document.getElementById('btn-fasting').classList.toggle('active', options.fasting);
+        document.getElementById('btn-bowel').classList.toggle('active', options.bowel);
+        editIndex = index;
+        document.getElementById('inputCard').classList.add('edit-active');
+        document.getElementById('saveBtn').innerText = "AGGIORNA";
+        document.getElementById('saveBtn').style.background = "var(--edit-mode)";
+        document.getElementById('cancelBtn').style.display = "block";
+        window.scrollTo({top: 0, behavior: 'smooth'});
+    }
+
+    function cancelEdit() {
+        editIndex = -1;
+        document.getElementById('weight').value = "";
+        options.fasting = false;
+        options.bowel = false;
+        document.getElementById('btn-fasting').classList.remove('active');
+        document.getElementById('btn-bowel').classList.remove('active');
+        document.getElementById('inputCard').classList.remove('edit-active');
+        document.getElementById('saveBtn').innerText = "REGISTRA";
+        document.getElementById('saveBtn').style.background = "var(--primary)";
+        document.getElementById('cancelBtn').style.display = "none";
+        updateDateTime();
+    }
+
+    function saveData() {
+        const w = document.getElementById('weight').value; if(!w) return;
+        const entry = { weight: parseFloat(w).toFixed(2), fullDate: `${document.getElementById('date').value}T${document.getElementById('time').value}`, displayDate: document.getElementById('date').value.split('-').reverse().slice(0,2).join('/'), fasting: options.fasting, bowel: options.bowel };
+        if(editIndex > -1) { dataHistory[editIndex] = entry; cancelEdit(); } else { dataHistory.push(entry); }
+        saveAndRefresh();
+        document.getElementById('weight').value = "";
+    }
+
+    function saveAndRefresh() { localStorage.setItem('weight_v2', JSON.stringify(dataHistory)); renderLog(); initChart(); }
+    function deleteEntry(i) { dataHistory.splice(i, 1); saveAndRefresh(); }
+    function handleTS(e) { startX = e.touches[0].clientX; }
+    function handleTM(e, el) { let d = startX - e.touches[0].clientX; if(d>10) el.style.transform = `translateX(-${Math.min(d, 90)}px)`; }
+    function handleTE(e, el) { let d = startX - e.changedTouches[0].clientX; el.style.transform = d > 45 ? `translateX(-85px)` : `translateX(0px)`; }
+    
+    function exportTXT() {
+        const now = new Date();
+        const dateStr = now.toISOString().split('T')[0].replace(/-/g, '.');
+        const blob = new Blob([JSON.stringify({history: dataHistory, goal: weightGoal})], {type:'text/plain'});
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `PESO.${dateStr}.TXT`; a.click();
+    }
+    function copyData() { navigator.clipboard.writeText(JSON.stringify({history: dataHistory, goal: weightGoal})).then(() => alert("Copiato!")); }
+    function pasteData() { const str = prompt("Incolla JSON:"); if(str) { try { const imp = JSON.parse(str); dataHistory = imp.history || imp; weightGoal = imp.goal || weightGoal; saveAndRefresh(); } catch(e){ alert("Errore!"); } } }
+    function importData(e) { const reader = new FileReader(); reader.onload = (e) => { try { const imp = JSON.parse(e.target.result); dataHistory = imp.history || imp; weightGoal = imp.goal || weightGoal; saveAndRefresh(); } catch(err) { alert("Errore!"); } }; reader.readAsText(e.target.files[0]); }
+
+    updateDateTime(); renderLog(); initChart();
+</script>
+</body>
+</html>
